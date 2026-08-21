@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import {ThemeProvider} from 'next-themes';
+import {store} from "@/store";
+import {Provider} from "react-redux";
+
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -23,7 +27,18 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        
+        <ThemeProvider
+        attribute="class"
+        defaultTheme="system"
+        enableSystem
+        >
+          <Provider store={store}>
+   {children}
+   </Provider>
+        </ThemeProvider>
+     </body>
     </html>
   );
 }
