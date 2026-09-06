@@ -7,7 +7,7 @@ import { cn, showError } from "@/lib/utils";
 import ChatInput from "./ChatInput";
 import { chatMessages } from "./constants";
 import { MessageBubble } from "./MessageBubble";
-import { getChatHistory } from "@/store/chatSlice";
+import { addUserAndAiPlaceholder, appendToLastAiMessage, getChatHistory } from "@/store/chatSlice";
 import { getUserFromLocalStorage } from "@/helper/getUserData";
 
 export default function ChatPanel({ threadId }: { threadId: string }) {
@@ -29,30 +29,103 @@ export default function ChatPanel({ threadId }: { threadId: string }) {
   const dispatch = useDispatch<AppDispatch>();
   const { messages } = useSelector((state: RootState) => state.chat);
 
+
+  const userMessageRef = useRef<string[]>([]);
+const typingRef = useRef(false);
+
+const typeNextUserMessage = () => {
+  if (userMessageRef.current.length === 0) {
+    typingRef.current = false;
+    return;
+  }
+
+  typingRef.current = true;
+  const chunk = userMessageRef.current
+    .splice(0, 18)
+    .join("");
+
+  dispatch(appendToLastAiMessage(chunk));
+  setTimeout(typeNextUserMessage, 3);
+};
+
   const sendMessage = async (input: string) => {
     const userMessage = input.trim();
-if (!userMessage) return;
-userMessageRef.current = [];
+    if (!userMessage) return;
+    userMessageRef.current = [];
 
-dispatch(
-  addUserAndAiPlaceholder({
-    role: "ai",
-    userId,
-    thinking: "",
-    threadId,
-    content: userMessage,
-    loading: true
-  })
-);
-  try {
-    // code here
-  } catch (err) {
-    setLoading(false);
-    console.error("Streaming error:", err);
-  } finally {
-    setLoading(false);
+    dispatch(
+      addUserAndAiPlaceholder({
+        role: "ai",
+        userId,
+        thinking: "",
+        threadId,
+        content: userMessage,
+        loading: true,
+      }),
+    );
+    try {
+      setLoading(true);
+
+      const res = await chat({
+        userId,
+        threadId,
+        message: userMessage,
+      });
+
+      if (!res.body) return;
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        let currentEvent = "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          if (trimmed.startsWith("event:")) {
+  currentEvent = trimmed.replace("event:", "").trim();
+} else if (trimmed.startsWith("data:")) {
+  const payload = trimmed.replace("data:", "").trim();
+  const data = JSON.parse(payload);
+
+  if (data.message !== undefined && data.message !== null) {
+    for (const char of data.message) {
+      userMessageRef.current.push(char);
+    }
+
+    if (!typingRef.current) typeNextUserMessage();
   }
-};
+}
+
+if (currentEvent === "updateThread") {
+  if (userId) {
+    dispatch(fetchThreads(userId))
+  }
+}
+
+// Handle End/Error
+if (currentEvent === "end" || currentEvent === "error") {
+  setLoading(false);
+  reader.cancel();
+}
+        }
+      }
+    } catch (err) {
+      setLoading(false);
+      console.error("Streaming error:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (userId) {
@@ -79,7 +152,7 @@ dispatch(
       <ChatInput
         input={input}
         setInput={setInput}
-        sendMessage={() => ""}
+        sendMessage={sendMessage}
         loading={loading}
       />
     </div>
